@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0B1220</color>
+    <color name="sunlight_bg">#0B1220</color>
+    <color name="sunlight_fg">#F5F7FA</color>
+    <color name="sunlight_accent">#F5A623</color>
+    <color name="sunlight_muted">#9AA6B2</color>
+    <color name="sunlight_danger">#FF5A5A</color>
+    <color name="sunlight_ok">#3DDC97</color>
+</resources>

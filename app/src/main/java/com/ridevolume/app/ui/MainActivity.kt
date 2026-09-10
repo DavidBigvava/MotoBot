@@ -1,0 +1,326 @@
+package com.ridevolume.app.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.ridevolume.app.RideVolumeApplication
+import com.ridevolume.app.audio.MediaVolumeController
+import com.ridevolume.app.data.RideSettings
+import com.ridevolume.app.service.RideRuntimeState
+import com.ridevolume.app.service.SpeedVolumeService
+import com.ridevolume.app.ui.map.MapScreen
+import com.ridevolume.app.ui.screens.HomeScreen
+import com.ridevolume.app.ui.screens.SettingsScreen
+import com.ridevolume.app.ui.screens.StatsScreen
+import com.ridevolume.app.ui.theme.Accent
+import com.ridevolume.app.ui.theme.Bg
+import com.ridevolume.app.ui.theme.Fg
+import com.ridevolume.app.ui.theme.Muted
+import com.ridevolume.app.ui.theme.Panel
+import com.ridevolume.app.ui.theme.RideVolumeTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        RideRuntimeState.seedVolume(MediaVolumeController(this).currentPercent())
+        enableEdgeToEdge()
+        setContent {
+            RideVolumeTheme {
+                val app = application as RideVolumeApplication
+                RideVolumeApp(
+                    settingsFlow = app.settingsRepository.settings,
+                    onUpdateSettings = { transform ->
+                        app.settingsRepository.update(transform)
+                    },
+                    onResetSettings = {
+                        app.settingsRepository.resetToDefaults()
+                    },
+                    onStartRide = { startRideService() },
+                    onStopRide = { SpeedVolumeService.stop(this) },
+                    openBatterySettings = { openBatteryOptimizationSettings() },
+                    openAppSettings = { openAppSettingsScreen() },
+                    hasFineLocation = {
+                        ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    },
+                    hasBackgroundLocation = {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                            true
+                        } else {
+                            ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                        }
+                    },
+                    hasNotifications = {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            true
+                        } else {
+                            ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            ) == PackageManager.PERMISSION_GRANTED
+                        }
+                    },
+                    isIgnoringBatteryOptimizations = {
+                        val pm = getSystemService(POWER_SERVICE) as PowerManager
+                        pm.isIgnoringBatteryOptimizations(packageName)
+                    },
+                )
+            }
+        }
+    }
+
+    private fun startRideService() {
+        SpeedVolumeService.start(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!RideRuntimeState.state.value.isRunning) {
+            RideRuntimeState.seedVolume(MediaVolumeController(this).currentPercent())
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        startActivity(intent)
+    }
+
+    private fun openAppSettingsScreen() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        startActivity(intent)
+    }
+}
+
+private enum class MainTab(val label: String, val icon: ImageVector) {
+    Volume("Volume", Icons.Default.Speed),
+    Map("Map", Icons.Default.Map),
+    Stats("Stats", Icons.Default.Insights),
+}
+
+@Composable
+private fun RideVolumeApp(
+    settingsFlow: Flow<RideSettings>,
+    onUpdateSettings: suspend ((RideSettings) -> RideSettings) -> Unit,
+    onResetSettings: suspend () -> Unit,
+    onStartRide: () -> Unit,
+    onStopRide: () -> Unit,
+    openBatterySettings: () -> Unit,
+    openAppSettings: () -> Unit,
+    hasFineLocation: () -> Boolean,
+    hasBackgroundLocation: () -> Boolean,
+    hasNotifications: () -> Boolean,
+    isIgnoringBatteryOptimizations: () -> Boolean,
+) {
+    val navController = rememberNavController()
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = RideSettings())
+    val runtime by RideRuntimeState.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    var fineGranted by remember { mutableStateOf(hasFineLocation()) }
+    var backgroundGranted by remember { mutableStateOf(hasBackgroundLocation()) }
+    var notificationsGranted by remember { mutableStateOf(hasNotifications()) }
+    var batteryOk by remember { mutableStateOf(isIgnoringBatteryOptimizations()) }
+    var pendingStart by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        fineGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true || hasFineLocation()
+        notificationsGranted =
+            result[Manifest.permission.POST_NOTIFICATIONS] != false && hasNotifications()
+        if (pendingStart && fineGranted) {
+            pendingStart = false
+            onStartRide()
+        }
+    }
+
+    val backgroundLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        backgroundGranted = hasBackgroundLocation()
+    }
+
+    fun refreshPermissionState() {
+        fineGranted = hasFineLocation()
+        backgroundGranted = hasBackgroundLocation()
+        notificationsGranted = hasNotifications()
+        batteryOk = isIgnoringBatteryOptimizations()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshPermissionState()
+    }
+
+    LaunchedEffect(Unit) {
+        refreshPermissionState()
+    }
+
+    fun requestStart() {
+        refreshPermissionState()
+        val needed = mutableListOf<String>()
+        if (!fineGranted) {
+            needed += Manifest.permission.ACCESS_FINE_LOCATION
+            needed += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (needed.isNotEmpty()) {
+            pendingStart = true
+            permissionLauncher.launch(needed.toTypedArray())
+            return
+        }
+        onStartRide()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !backgroundGranted) {
+            backgroundLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+
+    fun toggleRide() {
+        if (runtime.isRunning) onStopRide() else requestStart()
+    }
+
+    NavHost(navController = navController, startDestination = "main") {
+        composable("main") {
+            val tabs = MainTab.entries
+            val pagerState = rememberPagerState(pageCount = { tabs.size })
+            Scaffold(
+                containerColor = Bg,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Bg)
+                    .safeDrawingPadding(),
+                bottomBar = {
+                    NavigationBar(containerColor = Panel, contentColor = Fg) {
+                        tabs.forEachIndexed { index, tab ->
+                            NavigationBarItem(
+                                selected = pagerState.currentPage == index,
+                                onClick = {
+                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Accent,
+                                    selectedTextColor = Accent,
+                                    indicatorColor = Accent.copy(alpha = 0.18f),
+                                    unselectedIconColor = Muted,
+                                    unselectedTextColor = Muted,
+                                ),
+                            )
+                        }
+                    }
+                },
+            ) { padding ->
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    beyondViewportPageCount = 1,
+                ) { page ->
+                    when (tabs[page]) {
+                        MainTab.Volume -> HomeScreen(
+                            settings = settings,
+                            runtime = runtime,
+                            fineGranted = fineGranted,
+                            backgroundGranted = backgroundGranted,
+                            notificationsGranted = notificationsGranted,
+                            batteryOk = batteryOk,
+                            onToggle = { toggleRide() },
+                            onOpenSettings = { navController.navigate("settings") },
+                            onOpenBatterySettings = {
+                                openBatterySettings()
+                                batteryOk = isIgnoringBatteryOptimizations()
+                            },
+                            onOpenAppSettings = openAppSettings,
+                            onRefreshPermissions = { refreshPermissionState() },
+                        )
+                        MainTab.Map -> MapScreen(
+                            runtime = runtime,
+                            settings = settings,
+                            onStop = onStopRide,
+                        )
+                        MainTab.Stats -> StatsScreen(
+                            runtime = runtime,
+                            onStop = onStopRide,
+                        )
+                    }
+                }
+            }
+        }
+        composable("settings") {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Bg)
+                    .safeDrawingPadding(),
+            ) {
+                SettingsScreen(
+                    settings = settings,
+                    onBack = { navController.popBackStack() },
+                    onChange = { transform ->
+                        scope.launch { onUpdateSettings(transform) }
+                    },
+                    onReset = {
+                        scope.launch { onResetSettings() }
+                    },
+                )
+            }
+        }
+    }
+}
