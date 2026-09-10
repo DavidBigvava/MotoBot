@@ -23,6 +23,8 @@ import com.ridevolume.app.R
 import com.ridevolume.app.RideVolumeApplication
 import com.ridevolume.app.audio.MediaVolumeController
 import com.ridevolume.app.data.RideSettings
+import com.ridevolume.app.data.trimTrailingStop
+import com.ridevolume.app.engine.AccelSensorReader
 import com.ridevolume.app.engine.RideTrackRecorder
 import com.ridevolume.app.engine.VolumeController
 import com.ridevolume.app.ui.MainActivity
@@ -32,7 +34,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SpeedVolumeService : Service() {
 
@@ -40,9 +44,12 @@ class SpeedVolumeService : Service() {
     private val volumeController = VolumeController()
     private val trackRecorder = RideTrackRecorder()
     private lateinit var mediaVolume: MediaVolumeController
+    private lateinit var accelReader: AccelSensorReader
     private lateinit var fusedClient: com.google.android.gms.location.FusedLocationProviderClient
 
     private var settings: RideSettings = RideSettings()
+    private var presetName: String = "Moped"
+    private var rideStartedAtMs: Long = 0L
     private var settingsJob: Job? = null
     private var locationActive = false
 
@@ -56,6 +63,7 @@ class SpeedVolumeService : Service() {
     override fun onCreate() {
         super.onCreate()
         mediaVolume = MediaVolumeController(this)
+        accelReader = AccelSensorReader(this)
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
         createNotificationChannel()
     }
@@ -90,14 +98,23 @@ class SpeedVolumeService : Service() {
 
         trackRecorder.reset()
         volumeController.reset(settings)
-        RideRuntimeState.beginRide()
+        rideStartedAtMs = System.currentTimeMillis()
+        accelReader.start()
 
         settingsJob?.cancel()
-        val repo = (application as RideVolumeApplication).settingsRepository
+        val app = application as RideVolumeApplication
         settingsJob = scope.launch {
-            repo.settings.collectLatest { latest ->
-                val intervalChanged = latest.updateIntervalMs != settings.updateIntervalMs
-                settings = latest
+            val initial = app.settingsRepository.presetState.first()
+            settings = initial.settings
+            presetName = initial.active.name
+            volumeController.reset(settings)
+            RideRuntimeState.beginRide(presetName)
+
+            app.settingsRepository.presetState.collectLatest { state ->
+                val intervalChanged = state.settings.updateIntervalMs != settings.updateIntervalMs
+                settings = state.settings
+                presetName = state.active.name
+                RideRuntimeState.setActivePresetName(presetName)
                 if (intervalChanged && locationActive) {
                     restartLocationUpdates()
                 }
@@ -111,12 +128,39 @@ class SpeedVolumeService : Service() {
 
     private fun stopRide() {
         stopLocationUpdates()
+        accelReader.stop()
         settingsJob?.cancel()
         settingsJob = null
-        val finished = trackRecorder.stats()
-        RideRuntimeState.markStopped(finished)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+
+        val rawPoints = trackRecorder.snapshotPoints()
+        val (trimmedPoints, trimmedStats) = trimTrailingStop(
+            points = rawPoints,
+            stopSpeedKmh = settings.stopSpeedKmh,
+            minStopDurationSeconds = settings.minStopDurationSeconds,
+        )
+        val endedAt = System.currentTimeMillis()
+        val startedAt = if (trimmedPoints.isNotEmpty()) {
+            trimmedPoints.first().timestampMs
+        } else {
+            rideStartedAtMs
+        }
+
+        RideRuntimeState.markStopped(trimmedStats, trimmedPoints)
+
+        val app = application as RideVolumeApplication
+        scope.launch(Dispatchers.IO) {
+            app.rideHistoryRepository.saveRide(
+                startedAtMs = startedAt,
+                endedAtMs = endedAt,
+                presetName = presetName,
+                stats = trimmedStats,
+                points = trimmedPoints,
+            )
+            withContext(Dispatchers.Main) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     private fun startLocationUpdates() {
@@ -161,8 +205,9 @@ class SpeedVolumeService : Service() {
             0f
         }.coerceAtLeast(0f)
 
-        val decision = volumeController.onSpeedSample(
+        val decision = volumeController.onSample(
             rawSpeedKmh = rawKmh,
+            forwardAccelMs2 = accelReader.currentForwardAccelMs2(),
             nowMs = nowMs,
             settings = settings,
         )
@@ -182,6 +227,9 @@ class SpeedVolumeService : Service() {
             rawSpeedKmh = decision.rawSpeedKmh,
             smoothedSpeedKmh = decision.smoothedSpeedKmh,
             volumePercent = decision.targetVolumePercent,
+            gpsVolumePercent = decision.gpsVolumePercent,
+            forwardAccelMs2 = decision.forwardAccelMs2,
+            memsBoostActive = decision.memsBoostActive,
             waitingForStopDelay = decision.waitingForStopDelay,
             trackPoints = points,
             stats = stats,
@@ -192,7 +240,11 @@ class SpeedVolumeService : Service() {
             NOTIFICATION_ID,
             buildNotification(
                 speedText = "%.0f km/h".format(decision.smoothedSpeedKmh),
-                volumeText = "Vol ${decision.targetVolumePercent}%",
+                volumeText = if (decision.memsBoostActive) {
+                    "Vol ${decision.targetVolumePercent}% · BOOST"
+                } else {
+                    "Vol ${decision.targetVolumePercent}%"
+                },
                 distanceText = "%.1f km".format(stats.distanceKm),
             ),
         )
@@ -250,10 +302,16 @@ class SpeedVolumeService : Service() {
 
     override fun onDestroy() {
         stopLocationUpdates()
+        accelReader.stop()
         settingsJob?.cancel()
         scope.cancel()
         if (RideRuntimeState.state.value.isRunning) {
-            RideRuntimeState.markStopped(trackRecorder.stats())
+            val (trimmedPoints, trimmedStats) = trimTrailingStop(
+                trackRecorder.snapshotPoints(),
+                settings.stopSpeedKmh,
+                settings.minStopDurationSeconds,
+            )
+            RideRuntimeState.markStopped(trimmedStats, trimmedPoints)
         }
         super.onDestroy()
     }

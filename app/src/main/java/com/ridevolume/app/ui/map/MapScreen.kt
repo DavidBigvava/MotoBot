@@ -177,7 +177,11 @@ fun MapScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (runtime.isRunning) "LIVE MAP" else "LAST RIDE",
+                    text = when {
+                        runtime.isRunning -> "LIVE MAP"
+                        runtime.selectedHistoryRideId != null -> "HISTORY RIDE"
+                        else -> "LAST RIDE"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = if (runtime.isRunning) Ok else Muted,
                 )

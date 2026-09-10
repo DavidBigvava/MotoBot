@@ -1,6 +1,7 @@
 package com.ridevolume.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,23 +25,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.ridevolume.app.data.SavedRide
 import com.ridevolume.app.service.RideUiState
 import com.ridevolume.app.ui.theme.Accent
 import com.ridevolume.app.ui.theme.Bg
+import com.ridevolume.app.ui.theme.Danger
 import com.ridevolume.app.ui.theme.Fg
 import com.ridevolume.app.ui.theme.Muted
 import com.ridevolume.app.ui.theme.Ok
 import com.ridevolume.app.ui.theme.Panel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun StatsScreen(
     runtime: RideUiState,
+    history: List<SavedRide>,
     onStop: () -> Unit,
+    onOpenRide: (SavedRide) -> Unit,
+    onDeleteRide: (String) -> Unit,
+    onDeleteAll: () -> Unit,
 ) {
     val live = runtime.stats
     val finished = runtime.lastFinishedStats
     val showFinished = !runtime.isRunning && finished != null && finished.pointCount > 0
     val stats = if (runtime.isRunning) live else (finished ?: live)
+    val dateFmt = SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault())
 
     Column(
         modifier = Modifier
@@ -59,8 +74,8 @@ fun StatsScreen(
                 )
                 Text(
                     text = when {
-                        runtime.isRunning -> "Live"
-                        showFinished -> "Last finished"
+                        runtime.isRunning -> "Live · ${runtime.activePresetName}"
+                        showFinished -> "Last finished · ${runtime.activePresetName}"
                         else -> "Start a ride to collect stats"
                     },
                     style = MaterialTheme.typography.labelLarge,
@@ -89,6 +104,64 @@ fun StatsScreen(
             StatRow("Max accel", "%.1f m/s²".format(stats.maxAccelMs2))
             StatRow("Max brake", "%.1f m/s²".format(stats.maxBrakeMs2))
             StatRow("Points", "${stats.pointCount}")
+        }
+
+        StatsCard(title = "History") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (history.isEmpty()) "No saved rides yet" else "${history.size} rides",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Muted,
+                )
+                if (history.isNotEmpty()) {
+                    TextButton(onClick = onDeleteAll) {
+                        Text("Delete all", color = Danger)
+                    }
+                }
+            }
+
+            history.forEach { ride ->
+                val selected = runtime.selectedHistoryRideId == ride.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Accent.copy(alpha = 0.18f) else Bg.copy(alpha = 0.35f))
+                        .clickable { onOpenRide(ride) }
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = dateFmt.format(Date(ride.startedAtMs)),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Fg,
+                        )
+                        Text(
+                            text = "${ride.presetName} · %.1f km · max %.0f · %s".format(
+                                ride.stats.distanceKm,
+                                ride.stats.maxSpeedKmh,
+                                formatDuration(ride.stats.elapsedSeconds),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Muted,
+                        )
+                        Text(
+                            text = if (selected) "Showing on Map tab" else "Tap to show on Map",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Accent,
+                        )
+                    }
+                    IconButton(onClick = { onDeleteRide(ride.id) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Danger)
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))

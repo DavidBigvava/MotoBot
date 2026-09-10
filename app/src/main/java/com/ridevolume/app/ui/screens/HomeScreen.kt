@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,9 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ridevolume.app.data.PresetState
 import com.ridevolume.app.data.RideSettings
 import com.ridevolume.app.service.RideUiState
 import com.ridevolume.app.ui.theme.Accent
@@ -51,12 +56,14 @@ import com.ridevolume.app.ui.theme.Panel
 @Composable
 fun HomeScreen(
     settings: RideSettings,
+    presetState: PresetState,
     runtime: RideUiState,
     fineGranted: Boolean,
     backgroundGranted: Boolean,
     notificationsGranted: Boolean,
     batteryOk: Boolean,
     onToggle: () -> Unit,
+    onSelectPreset: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -112,7 +119,45 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            presetState.presets.forEach { preset ->
+                val selected = preset.id == presetState.activePresetId
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectPreset(preset.id) },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (preset.isDefault) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .padding(end = 2.dp),
+                                )
+                            }
+                            Text(preset.name)
+                        }
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Accent,
+                        selectedLabelColor = Bg,
+                        containerColor = Panel,
+                        labelColor = Fg,
+                    ),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
 
         TelemetryBlock(
             label = "SPEED",
@@ -131,8 +176,14 @@ fun HomeScreen(
             label = "VOLUME",
             value = "${runtime.volumePercent}",
             unit = "%",
-            detail = "${settings.minVolumePercent}% @ ${settings.minSpeedKmh.toInt()} · " +
-                "${settings.maxVolumePercent}% @ ${settings.maxSpeedKmh.toInt()} km/h",
+            detail = when {
+                runtime.memsBoostActive ->
+                    "MEMS boost · accel %.1f m/s² · GPS would be %d%%"
+                        .format(runtime.forwardAccelMs2, runtime.gpsVolumePercent)
+                else ->
+                    "${settings.minVolumePercent}% @ ${settings.minSpeedKmh.toInt()} · " +
+                        "${settings.maxVolumePercent}% @ ${settings.maxSpeedKmh.toInt()} km/h"
+            },
         )
 
         Spacer(modifier = Modifier.height(36.dp))
@@ -159,7 +210,7 @@ fun HomeScreen(
         Spacer(modifier = Modifier.height(18.dp))
 
         Text(
-            text = "Controls phone media volume from GPS speed.\nWorks with Spotify and Bluetooth helmet audio.",
+            text = "GPS speed + MEMS accel boost.\nMusic stays in Spotify / Bluetooth.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )

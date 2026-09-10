@@ -1,26 +1,30 @@
 package com.ridevolume.app.data
 
 /**
- * All user-tunable Ride Volume settings.
- * Defaults match the mixed city/highway + mid-to-loud plan.
+ * Per-bike settings. Defaults = quieter moped / city profile.
  */
 data class RideSettings(
-    val minVolumePercent: Int = 40,
-    val maxVolumePercent: Int = 100,
-    val minSpeedKmh: Float = 20f,
-    val maxSpeedKmh: Float = 100f,
-    /** 0 = no smoothing, 100 = very heavy GPS smoothing */
+    val minVolumePercent: Int = 35,
+    val maxVolumePercent: Int = 85,
+    val minSpeedKmh: Float = 15f,
+    val maxSpeedKmh: Float = 60f,
     val smoothingPercent: Int = 45,
-    /** Seconds below min speed before volume eases toward minimum */
     val stopDelaySeconds: Int = 5,
-    /** How often GPS is requested, in milliseconds */
     val updateIntervalMs: Long = 1000L,
-    /** Speed at or below this counts toward a traffic/stop event */
     val stopSpeedKmh: Float = 5f,
-    /** How long you must stay slow before it counts as a stop */
     val minStopDurationSeconds: Int = 4,
-    /** Trail color sensitivity: higher = need stronger accel for full red */
     val accelColorSensitivity: Float = 2.0f,
+    val memsEnabled: Boolean = true,
+    val memsAccelThresholdMs2: Float = 1.5f,
+    val memsFullBoostAccelMs2: Float = 4.0f,
+    val memsBlendBackMs: Int = 1000,
+)
+
+data class VehiclePreset(
+    val id: String,
+    val name: String,
+    val isDefault: Boolean = false,
+    val settings: RideSettings = RideSettings(),
 )
 
 object SettingsLimits {
@@ -32,4 +36,29 @@ object SettingsLimits {
     val stopSpeedKmh = 0f..20f
     val minStopDurationSeconds = 1..15
     val accelColorSensitivity = 0.5f..4f
+    val memsAccelThresholdMs2 = 0.5f..5f
+    val memsFullBoostAccelMs2 = 1.5f..10f
+    val memsBlendBackMs = 200..3000
 }
+
+fun defaultPresets(): List<VehiclePreset> = listOf(
+    VehiclePreset(
+        id = "preset_moped",
+        name = "Moped",
+        isDefault = true,
+        settings = RideSettings(),
+    ),
+    VehiclePreset(
+        id = "preset_kawasaki",
+        name = "Kawasaki",
+        isDefault = false,
+        settings = RideSettings(
+            minVolumePercent = 45,
+            maxVolumePercent = 100,
+            minSpeedKmh = 25f,
+            maxSpeedKmh = 110f,
+            memsAccelThresholdMs2 = 1.8f,
+            memsFullBoostAccelMs2 = 5.0f,
+        ),
+    ),
+)

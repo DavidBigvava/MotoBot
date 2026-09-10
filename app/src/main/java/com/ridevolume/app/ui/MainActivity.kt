@@ -48,7 +48,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.ridevolume.app.RideVolumeApplication
 import com.ridevolume.app.audio.MediaVolumeController
-import com.ridevolume.app.data.RideSettings
+import com.ridevolume.app.data.PresetState
+import com.ridevolume.app.data.SavedRide
+import com.ridevolume.app.data.defaultPresets
 import com.ridevolume.app.service.RideRuntimeState
 import com.ridevolume.app.service.SpeedVolumeService
 import com.ridevolume.app.ui.map.MapScreen
@@ -62,6 +64,7 @@ import com.ridevolume.app.ui.theme.Muted
 import com.ridevolume.app.ui.theme.Panel
 import com.ridevolume.app.ui.theme.RideVolumeTheme
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -73,13 +76,23 @@ class MainActivity : ComponentActivity() {
             RideVolumeTheme {
                 val app = application as RideVolumeApplication
                 RideVolumeApp(
-                    settingsFlow = app.settingsRepository.settings,
+                    presetStateFlow = app.settingsRepository.presetState,
+                    historyFlow = app.rideHistoryRepository.rides,
+                    onSelectPreset = { id -> app.settingsRepository.setActivePreset(id) },
+                    onSetDefault = { id -> app.settingsRepository.setDefaultPreset(id) },
+                    onAddPreset = {
+                        app.settingsRepository.addPreset(
+                            name = "Bike ${System.currentTimeMillis() % 1000}",
+                            copyFromActive = true,
+                        )
+                    },
+                    onDeletePreset = { id -> app.settingsRepository.deletePreset(id) },
                     onUpdateSettings = { transform ->
-                        app.settingsRepository.update(transform)
+                        app.settingsRepository.updateActiveSettings(transform)
                     },
-                    onResetSettings = {
-                        app.settingsRepository.resetToDefaults()
-                    },
+                    onResetSettings = { app.settingsRepository.resetActiveToDefaults() },
+                    onDeleteRide = { id -> app.rideHistoryRepository.deleteRide(id) },
+                    onDeleteAllRides = { app.rideHistoryRepository.deleteAll() },
                     onStartRide = { startRideService() },
                     onStopRide = { SpeedVolumeService.stop(this) },
                     openBatterySettings = { openBatteryOptimizationSettings() },
@@ -153,9 +166,16 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 
 @Composable
 private fun RideVolumeApp(
-    settingsFlow: Flow<RideSettings>,
-    onUpdateSettings: suspend ((RideSettings) -> RideSettings) -> Unit,
+    presetStateFlow: Flow<PresetState>,
+    historyFlow: StateFlow<List<SavedRide>>,
+    onSelectPreset: suspend (String) -> Unit,
+    onSetDefault: suspend (String) -> Unit,
+    onAddPreset: suspend () -> Unit,
+    onDeletePreset: suspend (String) -> Unit,
+    onUpdateSettings: suspend ((com.ridevolume.app.data.RideSettings) -> com.ridevolume.app.data.RideSettings) -> Unit,
     onResetSettings: suspend () -> Unit,
+    onDeleteRide: suspend (String) -> Unit,
+    onDeleteAllRides: suspend () -> Unit,
     onStartRide: () -> Unit,
     onStopRide: () -> Unit,
     openBatterySettings: () -> Unit,
@@ -166,7 +186,11 @@ private fun RideVolumeApp(
     isIgnoringBatteryOptimizations: () -> Boolean,
 ) {
     val navController = rememberNavController()
-    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = RideSettings())
+    val defaults = remember { defaultPresets() }
+    val presetState by presetStateFlow.collectAsStateWithLifecycle(
+        initialValue = PresetState(defaults, defaults.first { it.isDefault }.id),
+    )
+    val history by historyFlow.collectAsStateWithLifecycle()
     val runtime by RideRuntimeState.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -275,13 +299,15 @@ private fun RideVolumeApp(
                 ) { page ->
                     when (tabs[page]) {
                         MainTab.Volume -> HomeScreen(
-                            settings = settings,
+                            settings = presetState.settings,
+                            presetState = presetState,
                             runtime = runtime,
                             fineGranted = fineGranted,
                             backgroundGranted = backgroundGranted,
                             notificationsGranted = notificationsGranted,
                             batteryOk = batteryOk,
                             onToggle = { toggleRide() },
+                            onSelectPreset = { id -> scope.launch { onSelectPreset(id) } },
                             onOpenSettings = { navController.navigate("settings") },
                             onOpenBatterySettings = {
                                 openBatterySettings()
@@ -292,12 +318,31 @@ private fun RideVolumeApp(
                         )
                         MainTab.Map -> MapScreen(
                             runtime = runtime,
-                            settings = settings,
+                            settings = presetState.settings,
                             onStop = onStopRide,
                         )
                         MainTab.Stats -> StatsScreen(
                             runtime = runtime,
+                            history = history,
                             onStop = onStopRide,
+                            onOpenRide = { ride ->
+                                RideRuntimeState.selectHistoryRide(ride)
+                                scope.launch { pagerState.animateScrollToPage(MainTab.Map.ordinal) }
+                            },
+                            onDeleteRide = { id ->
+                                scope.launch {
+                                    onDeleteRide(id)
+                                    if (runtime.selectedHistoryRideId == id) {
+                                        RideRuntimeState.selectHistoryRide(null)
+                                    }
+                                }
+                            },
+                            onDeleteAll = {
+                                scope.launch {
+                                    onDeleteAllRides()
+                                    RideRuntimeState.selectHistoryRide(null)
+                                }
+                            },
                         )
                     }
                 }
@@ -311,8 +356,12 @@ private fun RideVolumeApp(
                     .safeDrawingPadding(),
             ) {
                 SettingsScreen(
-                    settings = settings,
+                    presetState = presetState,
                     onBack = { navController.popBackStack() },
+                    onSelectPreset = { id -> scope.launch { onSelectPreset(id) } },
+                    onSetDefault = { id -> scope.launch { onSetDefault(id) } },
+                    onAddPreset = { scope.launch { onAddPreset() } },
+                    onDeletePreset = { id -> scope.launch { onDeletePreset(id) } },
                     onChange = { transform ->
                         scope.launch { onUpdateSettings(transform) }
                     },

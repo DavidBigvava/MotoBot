@@ -31,5 +31,7 @@ class RideTrackRecorderTest {
         assertEquals(5f, s.stopSpeedKmh, 0.01f)
         assertEquals(4, s.minStopDurationSeconds)
         assertEquals(2.0f, s.accelColorSensitivity, 0.01f)
+        assertEquals(true, s.memsEnabled)
+        assertEquals(1.5f, s.memsAccelThresholdMs2, 0.01f)
     }
 }

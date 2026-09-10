@@ -4,22 +4,28 @@ import com.ridevolume.app.data.RideSettings
 import kotlin.math.roundToInt
 
 /**
- * Maps GPS speed to media volume percent with linear curve,
- * exponential smoothing, and delayed drop when below min speed.
+ * GPS speed → baseline volume, with MEMS acceleration boost to up to 100%.
  */
 class VolumeController {
     private var smoothedSpeedKmh: Float = 0f
     private var belowMinSinceMs: Long? = null
     private var lastTargetPercent: Int = 40
+    private var boostActive = false
+    private var boostEndedAtMs: Long? = null
+    private var volumeAtBoostEnd: Int = 40
 
     fun reset(settings: RideSettings) {
         smoothedSpeedKmh = 0f
         belowMinSinceMs = null
         lastTargetPercent = settings.minVolumePercent
+        boostActive = false
+        boostEndedAtMs = null
+        volumeAtBoostEnd = settings.minVolumePercent
     }
 
-    fun onSpeedSample(
+    fun onSample(
         rawSpeedKmh: Float,
+        forwardAccelMs2: Float,
         nowMs: Long,
         settings: RideSettings,
     ): VolumeDecision {
@@ -32,9 +38,7 @@ class VolumeController {
 
         val belowMin = smoothedSpeedKmh <= settings.minSpeedKmh
         if (belowMin) {
-            if (belowMinSinceMs == null) {
-                belowMinSinceMs = nowMs
-            }
+            if (belowMinSinceMs == null) belowMinSinceMs = nowMs
         } else {
             belowMinSinceMs = null
         }
@@ -42,11 +46,42 @@ class VolumeController {
         val delayMs = settings.stopDelaySeconds * 1000L
         val delayElapsed = belowMinSinceMs?.let { nowMs - it >= delayMs } == true
 
-        val target = when {
+        val gpsVolume = when {
             !belowMin -> linearVolume(smoothedSpeedKmh, settings)
             delayElapsed || settings.stopDelaySeconds == 0 -> settings.minVolumePercent
-            else -> lastTargetPercent // hold until delay passes
+            else -> lastTargetPercent
         }.coerceIn(settings.minVolumePercent, settings.maxVolumePercent)
+
+        val accel = forwardAccelMs2.coerceAtLeast(0f)
+        val inBoost = settings.memsEnabled && accel >= settings.memsAccelThresholdMs2
+
+        val target = if (inBoost) {
+            boostActive = true
+            boostEndedAtMs = null
+            val span = (settings.memsFullBoostAccelMs2 - settings.memsAccelThresholdMs2)
+                .coerceAtLeast(0.1f)
+            val t = ((accel - settings.memsAccelThresholdMs2) / span).coerceIn(0f, 1f)
+            // Quick accel → up to 100%, scaled by how hard you accelerate.
+            (gpsVolume + t * (100 - gpsVolume)).roundToInt().coerceIn(gpsVolume, 100)
+        } else if (boostActive) {
+            // Transition: blend from boost volume back to GPS over memsBlendBackMs.
+            if (boostEndedAtMs == null) {
+                boostEndedAtMs = nowMs
+                volumeAtBoostEnd = lastTargetPercent
+            }
+            val blendMs = settings.memsBlendBackMs.coerceAtLeast(1)
+            val elapsed = nowMs - (boostEndedAtMs ?: nowMs)
+            if (elapsed >= blendMs) {
+                boostActive = false
+                boostEndedAtMs = null
+                gpsVolume
+            } else {
+                val t = elapsed.toFloat() / blendMs
+                (volumeAtBoostEnd + t * (gpsVolume - volumeAtBoostEnd)).roundToInt()
+            }
+        } else {
+            gpsVolume
+        }
 
         lastTargetPercent = target
 
@@ -55,6 +90,9 @@ class VolumeController {
             smoothedSpeedKmh = smoothedSpeedKmh,
             targetVolumePercent = target,
             waitingForStopDelay = belowMin && !delayElapsed && settings.stopDelaySeconds > 0,
+            forwardAccelMs2 = accel,
+            memsBoostActive = inBoost || (boostActive && boostEndedAtMs != null),
+            gpsVolumePercent = gpsVolume,
         )
     }
 
@@ -66,8 +104,6 @@ class VolumeController {
     }
 
     private fun smoothingAlpha(smoothingPercent: Int): Float {
-        // 0% smoothing => follow GPS immediately (alpha 1)
-        // 100% => very sticky (alpha ~0.05)
         val t = smoothingPercent.coerceIn(0, 100) / 100f
         return 1f - t * 0.95f
     }
@@ -78,4 +114,7 @@ data class VolumeDecision(
     val smoothedSpeedKmh: Float,
     val targetVolumePercent: Int,
     val waitingForStopDelay: Boolean,
+    val forwardAccelMs2: Float = 0f,
+    val memsBoostActive: Boolean = false,
+    val gpsVolumePercent: Int = 0,
 )

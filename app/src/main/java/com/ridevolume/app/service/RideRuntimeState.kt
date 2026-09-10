@@ -1,5 +1,6 @@
 package com.ridevolume.app.service
 
+import com.ridevolume.app.data.SavedRide
 import com.ridevolume.app.engine.RideStats
 import com.ridevolume.app.engine.TrackPoint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,21 +12,24 @@ data class RideUiState(
     val rawSpeedKmh: Float = 0f,
     val smoothedSpeedKmh: Float = 0f,
     val volumePercent: Int = 0,
+    val gpsVolumePercent: Int = 0,
+    val forwardAccelMs2: Float = 0f,
+    val memsBoostActive: Boolean = false,
     val waitingForStopDelay: Boolean = false,
     val lastError: String? = null,
     val trackPoints: List<TrackPoint> = emptyList(),
     val stats: RideStats = RideStats(),
     val lastFinishedStats: RideStats? = null,
+    val selectedHistoryRideId: String? = null,
     val followCameraTick: Long = 0L,
+    val activePresetName: String = "Moped",
 )
 
 object RideRuntimeState {
     private val _state = MutableStateFlow(RideUiState())
     val state: StateFlow<RideUiState> = _state.asStateFlow()
 
-    fun ensureInitialized() {
-        // no-op; object creation is enough
-    }
+    fun ensureInitialized() = Unit
 
     fun seedVolume(percent: Int) {
         if (!_state.value.isRunning) {
@@ -33,20 +37,21 @@ object RideRuntimeState {
         }
     }
 
-    fun beginRide() {
+    fun setActivePresetName(name: String) {
+        _state.value = _state.value.copy(activePresetName = name)
+    }
+
+    fun beginRide(presetName: String) {
         _state.value = _state.value.copy(
             isRunning = true,
             lastError = null,
             trackPoints = emptyList(),
             stats = RideStats(),
             waitingForStopDelay = false,
-        )
-    }
-
-    fun setRunning(running: Boolean) {
-        _state.value = _state.value.copy(
-            isRunning = running,
-            lastError = if (running) null else _state.value.lastError,
+            memsBoostActive = false,
+            forwardAccelMs2 = 0f,
+            selectedHistoryRideId = null,
+            activePresetName = presetName,
         )
     }
 
@@ -54,6 +59,9 @@ object RideRuntimeState {
         rawSpeedKmh: Float,
         smoothedSpeedKmh: Float,
         volumePercent: Int,
+        gpsVolumePercent: Int,
+        forwardAccelMs2: Float,
+        memsBoostActive: Boolean,
         waitingForStopDelay: Boolean,
         trackPoints: List<TrackPoint>,
         stats: RideStats,
@@ -63,6 +71,9 @@ object RideRuntimeState {
             rawSpeedKmh = rawSpeedKmh,
             smoothedSpeedKmh = smoothedSpeedKmh,
             volumePercent = volumePercent,
+            gpsVolumePercent = gpsVolumePercent,
+            forwardAccelMs2 = forwardAccelMs2,
+            memsBoostActive = memsBoostActive,
             waitingForStopDelay = waitingForStopDelay,
             trackPoints = trackPoints,
             stats = stats,
@@ -75,13 +86,28 @@ object RideRuntimeState {
         _state.value = _state.value.copy(lastError = message)
     }
 
-    fun markStopped(finished: RideStats? = null) {
+    fun markStopped(finished: RideStats? = null, points: List<TrackPoint>? = null) {
         val current = _state.value
         _state.value = current.copy(
             isRunning = false,
             waitingForStopDelay = false,
+            memsBoostActive = false,
             lastFinishedStats = finished ?: current.stats.takeIf { it.pointCount > 0 },
             stats = finished ?: current.stats,
+            trackPoints = points ?: current.trackPoints,
         )
+    }
+
+    fun selectHistoryRide(ride: SavedRide?) {
+        _state.value = if (ride == null) {
+            _state.value.copy(selectedHistoryRideId = null)
+        } else {
+            _state.value.copy(
+                selectedHistoryRideId = ride.id,
+                trackPoints = ride.points,
+                stats = ride.stats,
+                lastFinishedStats = ride.stats,
+            )
+        }
     }
 }
