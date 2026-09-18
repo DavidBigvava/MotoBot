@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Speed
@@ -51,10 +52,12 @@ import com.ridevolume.app.audio.MediaVolumeController
 import com.ridevolume.app.data.PresetState
 import com.ridevolume.app.data.SavedRide
 import com.ridevolume.app.data.defaultPresets
+import com.ridevolume.app.data.maintenance.BikeMaintenanceState
 import com.ridevolume.app.service.RideRuntimeState
 import com.ridevolume.app.service.SpeedVolumeService
 import com.ridevolume.app.ui.map.MapScreen
 import com.ridevolume.app.ui.screens.HomeScreen
+import com.ridevolume.app.ui.screens.MaintenanceScreen
 import com.ridevolume.app.ui.screens.SettingsScreen
 import com.ridevolume.app.ui.screens.StatsScreen
 import com.ridevolume.app.ui.theme.Accent
@@ -78,6 +81,7 @@ class MainActivity : ComponentActivity() {
                 RideVolumeApp(
                     presetStateFlow = app.settingsRepository.presetState,
                     historyFlow = app.rideHistoryRepository.rides,
+                    maintenanceFlow = app.maintenanceRepository.bikes,
                     onSelectPreset = { id -> app.settingsRepository.setActivePreset(id) },
                     onSetDefault = { id -> app.settingsRepository.setDefaultPreset(id) },
                     onAddPreset = {
@@ -93,6 +97,25 @@ class MainActivity : ComponentActivity() {
                     onResetSettings = { app.settingsRepository.resetActiveToDefaults() },
                     onDeleteRide = { id -> app.rideHistoryRepository.deleteRide(id) },
                     onDeleteAllRides = { app.rideHistoryRepository.deleteAll() },
+                    onSetOdometer = { bikeId, km -> app.maintenanceRepository.setOdometer(bikeId, km) },
+                    onAddCustomPart = { bikeId, name, km ->
+                        app.maintenanceRepository.addCustomPart(bikeId, name, km)
+                    },
+                    onHidePart = { bikeId, partId ->
+                        app.maintenanceRepository.hidePart(bikeId, partId)
+                    },
+                    onRestorePart = { bikeId, partId ->
+                        app.maintenanceRepository.restorePart(bikeId, partId)
+                    },
+                    onAddService = { bikeId, partId, dateMs, odo, notes, cost ->
+                        app.maintenanceRepository.addService(bikeId, partId, dateMs, odo, notes, cost)
+                    },
+                    onUpdateService = { bikeId, recordId, dateMs, odo, notes, cost ->
+                        app.maintenanceRepository.updateService(bikeId, recordId, dateMs, odo, notes, cost)
+                    },
+                    onDeleteService = { bikeId, recordId ->
+                        app.maintenanceRepository.deleteService(bikeId, recordId)
+                    },
                     onStartRide = { startRideService() },
                     onStopRide = { SpeedVolumeService.stop(this) },
                     openBatterySettings = { openBatteryOptimizationSettings() },
@@ -162,12 +185,14 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
     Volume("Volume", Icons.Default.Speed),
     Map("Map", Icons.Default.Map),
     Stats("Stats", Icons.Default.Insights),
+    Care("Care", Icons.Default.Build),
 }
 
 @Composable
 private fun RideVolumeApp(
     presetStateFlow: Flow<PresetState>,
     historyFlow: StateFlow<List<SavedRide>>,
+    maintenanceFlow: Flow<Map<String, BikeMaintenanceState>>,
     onSelectPreset: suspend (String) -> Unit,
     onSetDefault: suspend (String) -> Unit,
     onAddPreset: suspend () -> Unit,
@@ -176,6 +201,13 @@ private fun RideVolumeApp(
     onResetSettings: suspend () -> Unit,
     onDeleteRide: suspend (String) -> Unit,
     onDeleteAllRides: suspend () -> Unit,
+    onSetOdometer: suspend (String, Int) -> Unit,
+    onAddCustomPart: suspend (String, String, Int) -> Unit,
+    onHidePart: suspend (String, String) -> Unit,
+    onRestorePart: suspend (String, String) -> Unit,
+    onAddService: suspend (String, String, Long, Int, String, String) -> Unit,
+    onUpdateService: suspend (String, String, Long, Int, String, String) -> Unit,
+    onDeleteService: suspend (String, String) -> Unit,
     onStartRide: () -> Unit,
     onStopRide: () -> Unit,
     openBatterySettings: () -> Unit,
@@ -191,6 +223,7 @@ private fun RideVolumeApp(
         initialValue = PresetState(defaults, defaults.first { it.isDefault }.id),
     )
     val history by historyFlow.collectAsStateWithLifecycle()
+    val maintenance by maintenanceFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     val runtime by RideRuntimeState.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -342,6 +375,28 @@ private fun RideVolumeApp(
                                     onDeleteAllRides()
                                     RideRuntimeState.selectHistoryRide(null)
                                 }
+                            },
+                        )
+                        MainTab.Care -> MaintenanceScreen(
+                            bikes = maintenance,
+                            onSetOdometer = { bikeId, km -> scope.launch { onSetOdometer(bikeId, km) } },
+                            onAddCustomPart = { bikeId, name, km ->
+                                scope.launch { onAddCustomPart(bikeId, name, km) }
+                            },
+                            onHidePart = { bikeId, partId ->
+                                scope.launch { onHidePart(bikeId, partId) }
+                            },
+                            onRestorePart = { bikeId, partId ->
+                                scope.launch { onRestorePart(bikeId, partId) }
+                            },
+                            onAddService = { bikeId, partId, dateMs, odo, notes, cost ->
+                                scope.launch { onAddService(bikeId, partId, dateMs, odo, notes, cost) }
+                            },
+                            onUpdateService = { bikeId, recordId, dateMs, odo, notes, cost ->
+                                scope.launch { onUpdateService(bikeId, recordId, dateMs, odo, notes, cost) }
+                            },
+                            onDeleteService = { bikeId, recordId ->
+                                scope.launch { onDeleteService(bikeId, recordId) }
                             },
                         )
                     }

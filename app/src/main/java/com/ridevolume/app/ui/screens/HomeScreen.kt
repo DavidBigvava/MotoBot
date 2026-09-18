@@ -99,7 +99,7 @@ fun HomeScreen(
         ) {
             Column {
                 Text(
-                    text = "RIDE VOLUME",
+                    text = "MOTORCYCLE",
                     style = MaterialTheme.typography.headlineMedium,
                     color = Accent,
                 )

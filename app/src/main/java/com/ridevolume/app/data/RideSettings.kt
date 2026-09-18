@@ -44,13 +44,13 @@ object SettingsLimits {
 fun defaultPresets(): List<VehiclePreset> = listOf(
     VehiclePreset(
         id = "preset_moped",
-        name = "Moped",
+        name = "Honda Smart 125",
         isDefault = true,
         settings = RideSettings(),
     ),
     VehiclePreset(
         id = "preset_kawasaki",
-        name = "Kawasaki",
+        name = "Kawasaki Ninja 400",
         isDefault = false,
         settings = RideSettings(
             minVolumePercent = 45,

@@ -22,7 +22,7 @@ data class RideUiState(
     val lastFinishedStats: RideStats? = null,
     val selectedHistoryRideId: String? = null,
     val followCameraTick: Long = 0L,
-    val activePresetName: String = "Moped",
+    val activePresetName: String = "Honda Smart 125",
 )
 
 object RideRuntimeState {
