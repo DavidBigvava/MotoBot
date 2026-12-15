@@ -15,8 +15,11 @@ android {
         applicationId = "com.ridevolume.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
+        versionCode = 7
         versionName = "1.3.1"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -31,7 +34,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("releaseTest")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

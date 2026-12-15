@@ -72,7 +72,7 @@ Signed release APK (off OneDrive):
 - Windows: `%USERPROFILE%\.ridevolume-build\app\outputs\apk\release\app-release.apk`
 - Linux/macOS: `~/.ridevolume-build/app/outputs/apk/release/app-release.apk`
 
-Release builds use the committed test keystore `app/release-test.keystore` so reinstalls update the same app id (`com.ridevolume.app`).
+Release builds use the committed test keystore `app/release-test.keystore` so reinstalls update the same app id (`com.ridevolume.app`). Release APKs are **arm64-v8a only** (e.g. POCO / modern phones), with R8 minify and resource shrinking enabled — bump `versionCode` each release and copy the APK to `/opt/cursor/artifacts/Motorcycle-<versionName>.apk`.
 
 ## Project layout
 
