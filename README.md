@@ -56,14 +56,23 @@ Then grant **precise location**, **location all the time**, **notifications**, a
 
 1. Install [Android Studio](https://developer.android.com/studio).
 2. **File → Open** the `ride-volume` folder.
-3. Use **JDK 17** (not Studio’s Java 25) for Gradle.
+3. Use **JDK 17** (not Studio’s Java 25) for Gradle — see commented `org.gradle.java.home` in `gradle.properties` on Windows if needed.
 4. Run the `app` configuration.
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:assembleRelease
 ```
 
-APK output (off OneDrive): `%USERPROFILE%\.ridevolume-build\app\outputs\apk\debug\app-debug.apk`
+```bash
+./gradlew :app:assembleRelease
+```
+
+Signed release APK (off OneDrive):
+
+- Windows: `%USERPROFILE%\.ridevolume-build\app\outputs\apk\release\app-release.apk`
+- Linux/macOS: `~/.ridevolume-build/app/outputs/apk/release/app-release.apk`
+
+Release builds use the committed test keystore `app/release-test.keystore` so reinstalls update the same app id (`com.ridevolume.app`).
 
 ## Project layout
 
