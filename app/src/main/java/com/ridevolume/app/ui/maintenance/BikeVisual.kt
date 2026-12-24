@@ -28,7 +28,7 @@ fun BikePhoto(
             contentDescription = bike.displayName,
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(min = 160.dp, max = 240.dp),
+                .heightIn(min = 96.dp, max = 140.dp),
             contentScale = ContentScale.Fit,
         )
     }

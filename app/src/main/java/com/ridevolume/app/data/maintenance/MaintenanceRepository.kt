@@ -30,6 +30,15 @@ class MaintenanceRepository(private val context: Context) {
         }
     }
 
+    suspend fun addRideDistance(bikeId: String, distanceKm: Double) {
+        val add = distanceKm.toInt().coerceAtLeast(0)
+        if (add <= 0) return
+        mutate { map ->
+            val cur = map[bikeId] ?: BikeMaintenanceState(bikeId)
+            map + (bikeId to cur.copy(currentOdometerKm = cur.currentOdometerKm + add))
+        }
+    }
+
     suspend fun addCustomPart(bikeId: String, name: String, intervalKm: Int) {
         val cleanName = name.trim().ifBlank { return }
         val km = intervalKm.coerceAtLeast(1)

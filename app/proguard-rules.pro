@@ -15,3 +15,6 @@
 
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+-keep class com.ridevolume.app.service.RideTileService { *; }
+-keep class com.ridevolume.app.service.SpeedVolumeService { *; }

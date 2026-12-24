@@ -17,11 +17,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -32,7 +33,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,10 +47,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ridevolume.app.data.maintenance.BikeMaintenanceState
 import com.ridevolume.app.data.maintenance.MaintenanceBikeId
+import com.ridevolume.app.data.maintenance.PartCategory
 import com.ridevolume.app.data.maintenance.ServiceRecord
 import com.ridevolume.app.data.maintenance.allPartsFor
 import com.ridevolume.app.data.maintenance.evaluatePart
 import com.ridevolume.app.data.maintenance.hiddenPartsFor
+import com.ridevolume.app.data.maintenance.partSortKey
+import com.ridevolume.app.ui.components.LargeStopButton
+import com.ridevolume.app.ui.components.TabHeaderBar
 import com.ridevolume.app.ui.maintenance.BikePhoto
 import com.ridevolume.app.ui.theme.Accent
 import com.ridevolume.app.ui.theme.Bg
@@ -64,6 +71,11 @@ import java.util.Locale
 @Composable
 fun MaintenanceScreen(
     bikes: Map<String, BikeMaintenanceState>,
+    activePresetId: String,
+    showKawasaki: Boolean,
+    rideRunning: Boolean,
+    lastRideKmAdded: Int,
+    onSelectBike: (MaintenanceBikeId) -> Unit,
     onSetOdometer: (bikeId: String, km: Int) -> Unit,
     onAddCustomPart: (bikeId: String, name: String, intervalKm: Int) -> Unit,
     onHidePart: (bikeId: String, partId: String) -> Unit,
@@ -85,15 +97,35 @@ fun MaintenanceScreen(
         cost: String,
     ) -> Unit,
     onDeleteService: (bikeId: String, recordId: String) -> Unit,
+    onStopRide: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
-    var selectedBike by remember { mutableStateOf(MaintenanceBikeId.HondaSmart125) }
+    val visibleBikes = MaintenanceBikeId.entries.filter { bike ->
+        bike != MaintenanceBikeId.KawasakiNinja400 ||
+            showKawasaki ||
+            bike.presetId == activePresetId
+    }
+    var selectedBike by remember {
+        mutableStateOf(
+            MaintenanceBikeId.fromPresetId(activePresetId) ?: MaintenanceBikeId.HondaSmart125,
+        )
+    }
+    LaunchedEffect(activePresetId) {
+        MaintenanceBikeId.fromPresetId(activePresetId)?.let { selectedBike = it }
+    }
+
     val state = bikes[selectedBike.name] ?: BikeMaintenanceState(selectedBike.name)
     val parts = remember(selectedBike, state) {
-        allPartsFor(selectedBike, state).map { evaluatePart(it, state) }
+        allPartsFor(selectedBike, state)
+            .map { evaluatePart(it, state) }
+            .sortedWith(compareBy({ partSortKey(it) }, { it.definition.name }))
     }
     val hiddenParts = remember(selectedBike, state) { hiddenPartsFor(selectedBike, state) }
-    var selectedPartId by remember(selectedBike) {
-        mutableStateOf(parts.firstOrNull()?.definition?.id)
+    var selectedPartId by remember(selectedBike) { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedBike, parts.map { it.definition.id to partSortKey(it) }) {
+        if (selectedPartId == null || parts.none { it.definition.id == selectedPartId }) {
+            selectedPartId = parts.firstOrNull()?.definition?.id
+        }
     }
     val selected = parts.firstOrNull { it.definition.id == selectedPartId } ?: parts.firstOrNull()
 
@@ -108,8 +140,13 @@ fun MaintenanceScreen(
     var showAddPart by remember { mutableStateOf(false) }
     var newPartName by remember { mutableStateOf("") }
     var newPartKm by remember { mutableStateOf("") }
-    var partToHide by remember { mutableStateOf<Pair<String, String>?>(null) } // id to name
+    var partToHide by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingDeleteRecord by remember { mutableStateOf<ServiceRecord?>(null) }
     var editingRecord by remember { mutableStateOf<ServiceRecord?>(null) }
+    var showPhoto by remember { mutableStateOf(false) }
+    var showDetails by remember { mutableStateOf(false) }
+    var logDateMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showLogDatePicker by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     Column(
@@ -120,40 +157,37 @@ fun MaintenanceScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("MAINTENANCE", style = MaterialTheme.typography.headlineMedium, color = Accent)
-        Text(
-            "Hide parts anytime — history stays saved and can be restored.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Muted,
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MaintenanceBikeId.entries.forEach { bike ->
-                FilterChip(
-                    selected = selectedBike == bike,
-                    onClick = { selectedBike = bike },
-                    label = { Text(bike.displayName) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Accent,
-                        selectedLabelColor = Bg,
-                        containerColor = Panel,
-                        labelColor = Fg,
-                    ),
-                )
-            }
+        TabHeaderBar(title = "CARE", onOpenSettings = onOpenSettings)
+        if (rideRunning) {
+            LargeStopButton(onStop = onStopRide)
+        }
+        if (lastRideKmAdded > 0) {
+            Text(
+                "Last ride added $lastRideKmAdded km to the odometer.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Ok,
+            )
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(Panel)
-                .padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(selectedBike.displayName, style = MaterialTheme.typography.titleLarge, color = Fg)
-            Spacer(Modifier.height(8.dp))
-            BikePhoto(bike = selectedBike)
+        if (visibleBikes.size > 1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                visibleBikes.forEach { bike ->
+                    FilterChip(
+                        selected = selectedBike == bike,
+                        onClick = {
+                            selectedBike = bike
+                            onSelectBike(bike)
+                        },
+                        label = { Text(bike.displayName) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Accent,
+                            selectedLabelColor = Bg,
+                            containerColor = Panel,
+                            labelColor = Fg,
+                        ),
+                    )
+                }
+            }
         }
 
         Column(
@@ -180,6 +214,7 @@ fun MaintenanceScreen(
                 )
                 Button(
                     onClick = { onSetOdometer(selectedBike.name, odoInput.toIntOrNull() ?: 0) },
+                    modifier = Modifier.height(48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
                 ) {
                     Text("Save")
@@ -192,85 +227,122 @@ fun MaintenanceScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Parts & reminders", style = MaterialTheme.typography.titleLarge, color = Accent)
+            Text("Due parts", style = MaterialTheme.typography.titleLarge, color = Accent)
             IconButton(onClick = { showAddPart = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Add custom part", tint = Accent)
             }
         }
 
-        parts.forEach { status ->
-            val active = status.definition.id == selectedPartId
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (active) Accent.copy(alpha = 0.14f) else Panel)
-                    .border(
-                        width = 1.dp,
-                        color = when {
-                            status.overdue -> Danger
-                            status.dueSoon -> Accent
-                            else -> Fg.copy(alpha = 0.08f)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                    )
-                    .clickable { selectedPartId = status.definition.id }
-                    .padding(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+        val grouped = parts.groupBy { it.definition.category }
+        PartCategory.entries.forEach { category ->
+            val group = grouped[category].orEmpty()
+            if (group.isEmpty()) return@forEach
+            Text(category.name, style = MaterialTheme.typography.labelLarge, color = Muted)
+            group.forEach { status ->
+                val active = status.definition.id == selectedPartId
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) Accent.copy(alpha = 0.14f) else Panel)
+                        .border(
+                            width = 1.dp,
+                            color = when {
+                                status.overdue -> Danger
+                                status.dueSoon -> Accent
+                                else -> Fg.copy(alpha = 0.08f)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        .clickable {
+                            selectedPartId = status.definition.id
+                            showDetails = true
+                        }
+                        .padding(12.dp),
                 ) {
-                    Text(status.definition.name, style = MaterialTheme.typography.bodyLarge, color = Fg)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(status.definition.name, style = MaterialTheme.typography.bodyLarge, color = Fg)
                         Text(
                             when {
+                                status.needsBaseline -> "SET BASELINE"
                                 status.overdue -> "OVERDUE"
                                 status.dueSoon -> "DUE SOON"
                                 else -> "OK"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = when {
+                                status.needsBaseline -> Accent
                                 status.overdue -> Danger
                                 status.dueSoon -> Accent
                                 else -> Ok
                             },
                         )
-                        IconButton(onClick = {
-                            partToHide = status.definition.id to status.definition.name
-                        }) {
-                            Icon(Icons.Default.Close, contentDescription = "Hide part", tint = Danger)
-                        }
+                    }
+                    status.kmRemaining?.let {
+                        Text(
+                            if (it >= 0) "$it km remaining" else "${-it} km overdue",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Fg,
+                        )
+                    }
+                    status.daysRemaining?.let {
+                        Text(
+                            if (it >= 0) "$it days remaining" else "${-it} days overdue",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Muted,
+                        )
+                    }
+                    if (status.needsBaseline) {
+                        Text(
+                            "Log the last service to start the reminder.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Accent,
+                        )
                     }
                 }
-                Text(
-                    "Every ${status.definition.intervalKm} km" +
-                        if (status.definition.intervalDays > 0) {
-                            " · or every ${status.definition.intervalDays} days"
-                        } else {
-                            ""
-                        },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Muted,
-                )
-                val last = status.lastRecord
-                if (last != null) {
-                    Text(
-                        "Last: ${dateFmt.format(Date(last.dateMs))} @ ${last.odometerKm} km",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Muted,
+            }
+        }
+
+        if (selected != null) {
+            Button(
+                onClick = {
+                    onAddService(
+                        selectedBike.name,
+                        selected.definition.id,
+                        System.currentTimeMillis(),
+                        state.currentOdometerKm,
+                        "",
+                        "",
                     )
-                } else {
-                    Text("No service logged yet", style = MaterialTheme.typography.bodyMedium, color = Accent)
-                }
-                status.kmRemaining?.let {
-                    Text(
-                        if (it >= 0) "$it km remaining" else "${-it} km overdue",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Fg,
-                    )
-                }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+            ) {
+                Text("Serviced now · ${selected.definition.name}")
+            }
+        }
+
+        TextButton(onClick = { showPhoto = !showPhoto }) {
+            Text(if (showPhoto) "Hide bike photo" else "Show bike photo", color = Accent)
+        }
+        if (showPhoto) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Panel)
+                    .padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(selectedBike.displayName, style = MaterialTheme.typography.titleLarge, color = Fg)
+                Spacer(Modifier.height(8.dp))
+                BikePhoto(bike = selectedBike)
             }
         }
 
@@ -297,7 +369,7 @@ fun MaintenanceScreen(
             }
         }
 
-        if (selected != null) {
+        if (selected != null && showDetails) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -307,10 +379,37 @@ fun MaintenanceScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "Log service · ${selected.definition.name}",
+                    "Part details · ${selected.definition.name}",
                     style = MaterialTheme.typography.titleLarge,
                     color = Accent,
                 )
+                Text(
+                    "Every ${selected.definition.intervalKm} km" +
+                        if (selected.definition.intervalDays > 0) {
+                            " · or every ${selected.definition.intervalDays} days"
+                        } else {
+                            ""
+                        },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Muted,
+                )
+                selected.lastRecord?.let { last ->
+                    Text(
+                        "Last: ${dateFmt.format(Date(last.dateMs))} @ ${last.odometerKm} km",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Muted,
+                    )
+                }
+                TextButton(onClick = {
+                    partToHide = selected.definition.id to selected.definition.name
+                }) {
+                    Text("Hide this part", color = Danger)
+                }
+
+                Text("Log with notes", style = MaterialTheme.typography.titleLarge, color = Accent)
+                TextButton(onClick = { showLogDatePicker = true }) {
+                    Text("Date: ${dateFmt.format(Date(logDateMs))}", color = Accent)
+                }
                 OutlinedTextField(
                     value = serviceOdo,
                     onValueChange = { serviceOdo = it.filter { ch -> ch.isDigit() }.take(7) },
@@ -340,7 +439,7 @@ fun MaintenanceScreen(
                         onAddService(
                             selectedBike.name,
                             selected.definition.id,
-                            System.currentTimeMillis(),
+                            logDateMs,
                             serviceOdo.toIntOrNull() ?: state.currentOdometerKm,
                             notes,
                             cost,
@@ -384,7 +483,7 @@ fun MaintenanceScreen(
                         IconButton(onClick = { editingRecord = record }) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit", tint = Accent)
                         }
-                        TextButton(onClick = { onDeleteService(selectedBike.name, record.id) }) {
+                        TextButton(onClick = { pendingDeleteRecord = record }) {
                             Text("Delete", color = Danger)
                         }
                     }
@@ -441,10 +540,10 @@ fun MaintenanceScreen(
     partToHide?.let { (partId, partName) ->
         AlertDialog(
             onDismissRequest = { partToHide = null },
-            title = { Text("Remove “$partName”?", color = Fg) },
+            title = { Text("Hide “$partName”?", color = Fg) },
             text = {
                 Text(
-                    "This part will be hidden from reminders. All service history for it stays saved on this bike and you can restore the part later.",
+                    "This part will be hidden from reminders. History stays saved and you can restore it later.",
                     color = Muted,
                 )
             },
@@ -457,7 +556,7 @@ fun MaintenanceScreen(
                         }
                         partToHide = null
                     },
-                ) { Text("Remove", color = Danger) }
+                ) { Text("Hide", color = Danger) }
             },
             dismissButton = {
                 TextButton(onClick = { partToHide = null }) { Text("Cancel", color = Muted) }
@@ -466,23 +565,56 @@ fun MaintenanceScreen(
         )
     }
 
+    pendingDeleteRecord?.let { record ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRecord = null },
+            title = { Text("Delete this service record?", color = Fg) },
+            text = { Text("This cannot be undone.", color = Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteService(selectedBike.name, record.id)
+                    pendingDeleteRecord = null
+                }) { Text("Delete", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteRecord = null }) { Text("Cancel", color = Muted) }
+            },
+            containerColor = Panel,
+        )
+    }
+
+    if (showLogDatePicker) {
+        val picker = rememberDatePickerState(initialSelectedDateMillis = logDateMs)
+        DatePickerDialog(
+            onDismissRequest = { showLogDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    picker.selectedDateMillis?.let { logDateMs = it }
+                    showLogDatePicker = false
+                }) { Text("OK", color = Accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogDatePicker = false }) { Text("Cancel", color = Muted) }
+            },
+        ) {
+            DatePicker(state = picker)
+        }
+    }
+
     editingRecord?.let { record ->
         var editOdo by remember(record.id) { mutableStateOf(record.odometerKm.toString()) }
         var editNotes by remember(record.id) { mutableStateOf(record.notes) }
         var editCost by remember(record.id) { mutableStateOf(record.cost) }
-        var editDateText by remember(record.id) {
-            mutableStateOf(dateFmt.format(Date(record.dateMs)))
-        }
+        var editDateMs by remember(record.id) { mutableStateOf(record.dateMs) }
+        var showEditDate by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editingRecord = null },
             title = { Text("Edit history", color = Fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Date shown: $editDateText (keeps original timestamp unless you change km/notes/cost)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Muted,
-                    )
+                    TextButton(onClick = { showEditDate = true }) {
+                        Text("Date: ${dateFmt.format(Date(editDateMs))}", color = Accent)
+                    }
                     OutlinedTextField(
                         value = editOdo,
                         onValueChange = { editOdo = it.filter { ch -> ch.isDigit() }.take(7) },
@@ -515,7 +647,7 @@ fun MaintenanceScreen(
                         onUpdateService(
                             selectedBike.name,
                             record.id,
-                            record.dateMs,
+                            editDateMs,
                             editOdo.toIntOrNull() ?: record.odometerKm,
                             editNotes,
                             editCost,
@@ -529,6 +661,23 @@ fun MaintenanceScreen(
             },
             containerColor = Panel,
         )
+        if (showEditDate) {
+            val picker = rememberDatePickerState(initialSelectedDateMillis = editDateMs)
+            DatePickerDialog(
+                onDismissRequest = { showEditDate = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        picker.selectedDateMillis?.let { editDateMs = it }
+                        showEditDate = false
+                    }) { Text("OK", color = Accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEditDate = false }) { Text("Cancel", color = Muted) }
+                },
+            ) {
+                DatePicker(state = picker)
+            }
+        }
     }
 }
 
