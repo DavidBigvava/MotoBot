@@ -33,6 +33,8 @@ class AccelSensorReader(context: Context) : SensorEventListener {
 
     fun currentForwardAccelMs2(): Float = forwardAccelMs2
 
+    fun hasSensor(): Boolean = linear != null || accel != null
+
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null) return
         val ax = event.values.getOrNull(0) ?: 0f

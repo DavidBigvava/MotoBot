@@ -4,7 +4,7 @@ import com.ridevolume.app.data.RideSettings
 import kotlin.math.roundToInt
 
 /**
- * GPS speed → baseline volume, with MEMS acceleration boost to up to 100%.
+ * GPS speed → baseline volume, with MEMS acceleration boost capped at the rider's max volume.
  */
 class VolumeController {
     private var smoothedSpeedKmh: Float = 0f
@@ -61,8 +61,9 @@ class VolumeController {
             val span = (settings.memsFullBoostAccelMs2 - settings.memsAccelThresholdMs2)
                 .coerceAtLeast(0.1f)
             val t = ((accel - settings.memsAccelThresholdMs2) / span).coerceIn(0f, 1f)
-            // Quick accel → up to 100%, scaled by how hard you accelerate.
-            (gpsVolume + t * (100 - gpsVolume)).roundToInt().coerceIn(gpsVolume, 100)
+            val maxVol = settings.maxVolumePercent
+            // Quick accel → up to the rider's max volume, scaled by how hard you accelerate.
+            (gpsVolume + t * (maxVol - gpsVolume)).roundToInt().coerceIn(gpsVolume, maxVol)
         } else if (boostActive) {
             // Transition: blend from boost volume back to GPS over memsBlendBackMs.
             if (boostEndedAtMs == null) {
@@ -81,7 +82,7 @@ class VolumeController {
             }
         } else {
             gpsVolume
-        }
+        }.coerceIn(settings.minVolumePercent, settings.maxVolumePercent)
 
         lastTargetPercent = target
 

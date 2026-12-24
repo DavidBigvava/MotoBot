@@ -5,4 +5,8 @@
     <string name="notification_channel_desc">Shows while speed-based volume control is running</string>
     <string name="notification_title">Motorcycle active</string>
     <string name="notification_stop">Stop</string>
+    <string name="care_channel_name">Care reminders</string>
+    <string name="care_channel_desc">Parked reminders when a service item is due</string>
+    <string name="care_due_title">Care due</string>
+    <string name="qs_tile_label">Ride</string>
 </resources>

@@ -2,6 +2,7 @@ package com.ridevolume.app.engine
 
 import com.ridevolume.app.data.RideSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,12 +31,22 @@ class VolumeControllerTest {
     }
 
     @Test
-    fun hardAccelBoostsToward100() {
+    fun hardAccelBoostsTowardMax() {
         val controller = VolumeController()
         controller.reset(settings)
         val decision = controller.onSample(60f, 4.0f, nowMs = 10_000L, settings = settings)
         assertEquals(100, decision.targetVolumePercent)
         assertTrue(decision.memsBoostActive)
+    }
+
+    @Test
+    fun memsBoostCapsAtUserMaxVolume() {
+        val capped = settings.copy(maxVolumePercent = 85)
+        val controller = VolumeController()
+        controller.reset(capped)
+        val decision = controller.onSample(60f, 4.0f, nowMs = 10_000L, settings = capped)
+        assertEquals(85, decision.targetVolumePercent)
+        assertTrue(decision.targetVolumePercent <= capped.maxVolumePercent)
     }
 
     @Test
@@ -50,5 +61,26 @@ class VolumeControllerTest {
 
         val dropped = controller.onSample(0f, 0f, nowMs = 6_000L, settings = settings)
         assertEquals(40, dropped.targetVolumePercent)
+    }
+}
+
+class VolumeHoldControllerTest {
+    @Test
+    fun manualChangeHoldsThenReleases() {
+        val hold = VolumeHoldController(holdMs = 25_000L)
+        hold.markApplied(8)
+        hold.onObservedIndex(10, speedKmh = 40f, nowMs = 1_000L)
+        assertTrue(hold.isHolding(2_000L))
+        assertFalse(hold.shouldApplyAutoVolume(40f, 2_000L))
+        assertTrue(hold.shouldApplyAutoVolume(40f, 27_000L))
+    }
+
+    @Test
+    fun pauseAutoBlocksWrites() {
+        val hold = VolumeHoldController()
+        hold.setPaused(true)
+        assertFalse(hold.shouldApplyAutoVolume(50f, 0L))
+        hold.setPaused(false)
+        assertTrue(hold.shouldApplyAutoVolume(50f, 0L))
     }
 }

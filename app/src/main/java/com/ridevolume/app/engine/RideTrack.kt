@@ -68,6 +68,22 @@ class RideTrackRecorder {
         currentStopStartedMs = null
     }
 
+    fun restore(savedPoints: List<TrackPoint>, startedAt: Long, savedStats: RideStats) {
+        reset()
+        points.addAll(savedPoints)
+        startedAtMs = if (startedAt > 0L) startedAt else savedPoints.firstOrNull()?.timestampMs ?: 0L
+        lastAccepted = savedPoints.lastOrNull()
+        distanceMeters = savedStats.distanceMeters
+        movingMs = savedStats.movingMs
+        maxSpeedKmh = savedStats.maxSpeedKmh
+        maxAccelMs2 = savedStats.maxAccelMs2
+        maxBrakeMs2 = savedStats.maxBrakeMs2
+        stopCount = savedStats.stopCount
+        stoppedMs = savedStats.stoppedMs
+    }
+
+    fun startedAt(): Long = startedAtMs
+
     fun snapshotPoints(): List<TrackPoint> = points.toList()
 
     fun stats(nowMs: Long = System.currentTimeMillis()): RideStats {
